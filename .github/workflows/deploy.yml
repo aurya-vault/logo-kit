@@ -101,3 +101,21 @@ jobs:
           done
           docker compose up -d --remove-orphans
           docker ps --filter name=logo-kit
+      - name: Verify
+        run: |
+          set -euo pipefail
+          # 上线不等于能用:等到容器健康才算部署成功;不健康就让这次部署判失败(不贴标签、不登记)。
+          C=logo-kit
+          if [ -n "$(docker inspect -f '{{if .State.Health}}1{{end}}' "$C" 2>/dev/null || true)" ]; then
+            for i in $(seq 1 60); do
+              st=$(docker inspect -f '{{.State.Health.Status}}' "$C" 2>/dev/null || echo missing)
+              [ "$st" = healthy ] && { echo "✓ $C healthy"; exit 0; }
+              sleep 3
+            done
+            echo "✗ $C 未在 3 分钟内健康(当前 ${st:-missing})"; docker logs --tail 60 "$C"; exit 1
+          fi
+          # 这个版本的编排没有定义健康检查(例如回退到旧版本):退一步,只确认进程稳定运行
+          sleep 10
+          st=$(docker inspect -f '{{.State.Status}}' "$C" 2>/dev/null || echo missing)
+          [ "$st" = running ] || { echo "✗ $C $st"; docker logs --tail 60 "$C"; exit 1; }
+          echo "△ $C 运行中(该版本未定义健康检查,未验活)"
